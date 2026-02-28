@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Interview Pro - Full Suite</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: white; margin: 0; display: flex; height: 100vh; }
+        .container { display: flex; width: 100%; padding: 20px; gap: 20px; }
+        .video-side { flex: 1.2; background: #000; border-radius: 15px; position: relative; border: 2px solid #334155; }
+        #webcam { width: 100%; height: 100%; border-radius: 15px; object-fit: cover; }
+        .chat-side { flex: 1; background: #1e293b; border-radius: 15px; padding: 25px; display: flex; flex-direction: column; position: relative; }
+        
+        #analysis-section, #report-section { background: #334155; padding: 15px; border-radius: 10px; margin-bottom: 15px; display: none; }
+        #ats-badge { background: #10b981; padding: 5px 10px; border-radius: 5px; font-weight: bold; margin-bottom: 10px; display: inline-block; }
+        #transcript { flex: 1; overflow-y: auto; background: #0f172a; padding: 15px; border-radius: 10px; margin: 10px 0; border: 1px solid #334155; }
+        
+        button { padding: 12px; cursor: pointer; border-radius: 8px; border: none; font-weight: bold; transition: 0.3s; margin-top: 5px; width: 100%; }
+        .btn-start { background: #2563eb; color: white; }
+        .btn-confirm { background: #f59e0b; color: black; }
+        .btn-mic { background: #16a34a; color: white; }
+        .btn-end { background: #dc2626; color: white; margin-top: 10px; }
+        
+        input[type="text"] { width: 95%; padding: 10px; border-radius: 5px; border: none; margin-top: 10px; background: #f8fafc; color: #000; }
+        .ai-msg { color: #38bdf8; margin-bottom: 10px; }
+        .user-msg { color: #4ade80; text-align: right; margin-bottom: 10px; }
+        #q-count-ui { position: absolute; top: 10px; right: 25px; color: #94a3b8; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="video-side">
+            <video id="webcam" autoplay playsinline></video>
+        </div>
+        <div class="chat-side">
+            <div id="q-count-ui">Question: 0/10</div>
+            <h2>AI Interview Portal</h2>
+            
+            <div id="upload-box">
+                <input type="file" id="resumeFile" accept=".pdf">
+                <button class="btn-start" onclick="uploadResume()">Analyze Resume</button>
+            </div>
+
+            <div id="analysis-section">
+                <div id="ats-badge">ATS Score: --</div>
+                <p id="ats-feedback" style="font-size: 0.85rem; color: #cbd5e1;"></p>
+                <input type="text" id="confirmedRole" placeholder="Confirm Role">
+                <button class="btn-confirm" onclick="startInterview()">Confirm & Start Interview</button>
+            </div>
+
+            <div id="transcript"></div>
+            
+            <div id="interview-controls" style="display:none;">
+                <button class="btn-mic" onclick="recordAnswer()">🎙️ Record Answer (Say 'Next Question')</button>
+                <button class="btn-end" onclick="endInterview()">Finish & Get Scorecard</button>
+            </div>
+
+            <div id="report-section">
+                <h3 style="color: #fbbf24;">🎯 Final Scorecard</h3>
+                <div id="report-content" style="font-size: 0.9rem; line-height: 1.5;"></div>
+                <button class="btn-start" onclick="location.reload()">Restart Interview</button>
+            </div>
+            
+            <p id="status" style="font-size: 0.8rem; color: #94a3b8; margin-top: 10px;">Status: Waiting...</p>
+        </div>
+    </div>
+
+    <script>
+        let fullText = ""; let finalRole = ""; let qCount = 0; let chatHistory = [];
+        const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+        recognition.continuous = true; recognition.lang = 'en-US';
+
+        navigator.mediaDevices.getUserMedia({ video: true }).then(s => document.getElementById('webcam').srcObject = s);
+
+        async function uploadResume() {
+            const file = document.getElementById('resumeFile').files[0];
+            if(!file) return alert("Upload PDF!");
+            document.getElementById('status').innerText = "Processing Resume...";
+            const formData = new FormData(); formData.append('file', file);
+            const res = await fetch('http://localhost:8000/analyze', { method: 'POST', body: formData });
+            const data = await res.json();
+            fullText = data.text;
+            document.getElementById('upload-box').style.display = "none";
+            document.getElementById('analysis-section').style.display = "block";
+            document.getElementById('ats-badge').innerText = "ATS Score: " + data.ats_score;
+            document.getElementById('ats-feedback').innerText = data.feedback;
+            document.getElementById('confirmedRole').value = data.suggested_role;
+            document.getElementById('status').innerText = "Review your role and start.";
+        }
+
+        async function startInterview() {
+            finalRole = document.getElementById('confirmedRole').value;
+            document.getElementById('analysis-section').style.display = "none";
+            document.getElementById('interview-controls').style.display = "block";
+            askQuestion();
+        }
+
+        async function askQuestion() {
+            if(qCount >= 10) return endInterview();
+            document.getElementById('q-count-ui').innerText = `Question: ${qCount + 1}/10`;
+            const res = await fetch('http://localhost:8000/ask', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ role: finalRole, resume_text: fullText, q_count: qCount })
+            });
+            const data = await res.json();
+            chatHistory.push({role: "AI", content: data.question});
+            document.getElementById('transcript').innerHTML += `<div class="ai-msg"><b>AI:</b> ${data.question}</div>`;
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(data.question));
+            qCount++;
+        }
+
+        function recordAnswer() { recognition.start(); document.getElementById('status').innerText = "Listening..."; }
+
+        recognition.onresult = (event) => {
+            const text = event.results[event.results.length - 1][0].transcript;
+            document.getElementById('transcript').innerHTML += `<div class="user-msg"><b>You:</b> ${text}</div>`;
+            chatHistory.push({role: "User", content: text});
+            if (text.toLowerCase().includes("next question")) {
+                recognition.stop();
+                askQuestion();
+            }
+        };
+
+        async function endInterview() {
+            document.getElementById('interview-controls').style.display = "none";
+            document.getElementById('status').innerText = "Generating Final Scorecard...";
+            const res = await fetch('http://localhost:8000/report', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ history: chatHistory })
+            });
+            const data = await res.json();
+            document.getElementById('transcript').style.display = "none";
+            document.getElementById('report-section').style.display = "block";
+            document.getElementById('report-content').innerText = data.report;
+            document.getElementById('status').innerText = "Interview Completed.";
+        }
+    </script>
+</body>
+</html>
